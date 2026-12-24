@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A letter for PREETI</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:ui-monospace,"Courier New",monospace;color:#e0d6c5}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:manipulation}
+#start,#again{position:fixed;left:50%;transform:translateX(-50%)}
+#start{inset:0;left:0;transform:none;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;z-index:2}
+#start>*{width:min(280px,80vw);box-sizing:border-box}
+#start svg{width:86px;animation:beat 1.6s ease-in-out infinite}
+@keyframes beat{0%,100%{transform:scale(1)}15%{transform:scale(1.1)}30%{transform:scale(1)}}
+#start h1{font-size:21px;font-weight:400;margin:6px 0 0}
+#start p{font-size:13px;color:#9a958f;margin:0 0 10px}
+label{font-size:12px;color:#bab1a4;text-align:left;display:flex;flex-direction:column;gap:5px}
+input:focus{outline:2px solid #9c2448}
+#edit{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top));display:none;background:transparent;border-color:#453f3a;font-size:12px;padding:7px 10px}
+input,button{font:inherit;font-size:16px;background:#0d0a09;color:#e0d6c5;border:1px solid #67625c;border-radius:6px;padding:11px;text-align:center}
+button{cursor:pointer;background:#611227;border-color:#9c2448}
+#again{bottom:calc(18px + env(safe-area-inset-bottom));display:none;background:transparent;border-color:#453f3a;font-size:13px;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<form id="start">
+  <svg viewBox="-34 -34 68 64" aria-hidden="true"><path fill="#7d1833" d="M0 27C-8 19-31 6-31-10C-31-30-7-32 0-15C7-32 31-30 31-10C31 6 8 19 0 27Z"/></svg>
+  <h1>A letter for someone special</h1>
+  <p>Write the two names to seal it</p>
+  <label>To<input id="to" maxlength="20" autocomplete="off" required></label>
+  <label>From<input id="from" maxlength="20" autocomplete="off" required></label>
+  <button>Seal and open</button>
+</form>
+<button id="edit">change names</button>
+<button id="again">watch again</button>
+<script>
+// Fill these two in to skip the name boxes when you share it.
+let TO = "PREETI", FROM = "ANKIT";
+
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const TAU=Math.PI*2;
+// world units = pixels of the reference video (716 wide); VIEW is the part that must fit on screen
+const VIEW={x:142,y:80,w:432,h:700};
+const clamp=x=>x<0?0:x>1?1:x, ease=x=>{x=clamp(x);return x*x*(3-2*x)}, lerp=(a,b,t)=>a+(b-a)*t;
+const span=(t,a,b)=>clamp((t-a)/(b-a));
+let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+
+/* every dot is a letter of "i love u" */
+const WORD="iloveu";
+const COL=['#d6d0c6','#b4ada3','#918a81','#6f6962','#514b45','#37312c',          //0-5 envelope
+ '#3a0614','#56091f','#74102c','#92163a','#ae1f4a','#c92d5e',                    //6-11 rose
+ '#16291c','#22402b','#2f5a3c','#44714f',                                        //12-15 green
+ '#fff0ee','#ffb6c4','#f4607e','#e01a4c','#8c0f2e',                              //16-20 swirl
+ '#e6decd','#cfc6b4','#e8c27a','#ff9aa4','#4a2a24'];                             //21-25 paper, spark, thorn
+let atlas,CELL,S=1,ox=0,oy=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;
+  S=Math.min(cv.width/VIEW.w,cv.height/VIEW.h);ox=(cv.width-VIEW.w*S)/2-VIEW.x*S;oy=(cv.height-VIEW.h*S)/2-VIEW.y*S;
+  CELL=Math.ceil(9*S)+2;
+  atlas=document.createElement('canvas');atlas.width=CELL*6;atlas.height=CELL*COL.length;
+  const a=atlas.getContext('2d');a.textAlign='center';a.textBaseline='middle';
+  a.font=`bold ${7*S}px ui-monospace,Menlo,Consolas,monospace`;
+  COL.forEach((c,j)=>{a.fillStyle=c;for(let i=0;i<6;i++)a.fillText(WORD[i],i*CELL+CELL/2,j*CELL+CELL/2)});
+}
+addEventListener('resize',resize);resize();
+function dot(x,y,ch,c,k=1){const s=CELL/S*k;g.drawImage(atlas,ch*CELL,c*CELL,CELL,CELL,x-s/2,y-s/2,s,s)}
+
+/* ---------- envelope ---------- */
+const E={l:182,r:534,t:306,b:534,cx:358,ay:478};
+const flapY=x=>E.t+(E.ay-E.t)*(1-Math.abs(x-E.cx)/(E.cx-E.l));
+function segDist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,t=clamp(((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy));return Math.hypot(px-ax-t*dx,py-ay-t*dy)}
+const env=[];
+{let row=0;for(let y=E.t+3;y<E.b;y+=4.9,row++){let col=0;for(let x=E.l+2.5;x<E.r;x+=4.1,col++){
+  const flap=y<flapY(x);
+  let c=Math.min(4,Math.floor(rnd()*3.2+(flap?0:.8)));
+  const seam=Math.min(segDist(x,y,E.l,E.b,E.cx-34,E.ay-27),segDist(x,y,E.r,E.b,E.cx+34,E.ay-27));
+  if(!flap&&seam<4)c=5;
+  const edge=y-flapY(x);
+  if(flap&&edge>-5)c=0; else if(!flap&&edge<8)c=5;
+  env.push({x,y,ch:(col+row*2)%6,c,flap});
+}}}
+
+/* ---------- glossy heart that breaks ---------- */
+const HX=358,HY=429;
+function heartPath(c){c.beginPath();c.moveTo(0,40);c.bezierCurveTo(-12,28,-42,8,-42,-14);c.bezierCurveTo(-42,-42,-10,-43,0,-21);
+  c.bezierCurveTo(10,-43,42,-42,42,-14);c.bezierCurveTo(42,8,12,28,0,40);c.closePath()}
+const CRACK=[[0,-24],[7,-12],[-5,-2],[8,10],[-4,21],[3,30],[0,42]];
+const grain=[];for(let i=0;i<230;i++)grain.push([rnd()*80-40,rnd()*76-36,i%6,rnd()]);
+function heartHalf(side,bright,split){
+  g.save();
+  if(split){g.beginPath();g.moveTo(side*60,-60);g.lineTo(0,-60);CRACK.forEach(p=>g.lineTo(p[0],p[1]));g.lineTo(0,60);g.lineTo(side*60,60);g.clip()}
+  heartPath(g);const gr=g.createRadialGradient(-12,-15,3,0,0,50);
+  gr.addColorStop(0,bright>.4?'#ff8a90':'#8e2234');gr.addColorStop(.45,bright>.4?'#d61f3c':'#701022');gr.addColorStop(1,'#230208');
+  g.fillStyle=gr;g.fill();g.lineWidth=4;g.strokeStyle='#120104';g.stroke();g.clip();
+  g.globalAlpha*=.55;for(const [x,y,ch,r] of grain)dot(x,y,ch,r<.06?23:(r<.6?9:7),.8);
+  g.restore();
+}
+function drawHeart(t){
+  const split=ease(span(t,1.45,2.25)),gone=ease(span(t,2.15,2.8));if(gone>=1)return;
+  const beat=1+.05*Math.max(0,Math.sin(t*6))**8*(t<1.2);
+  for(const s of split>0?[-1,1]:[1]){g.save();g.globalAlpha=1-gone;
+    g.translate(HX+s*split*95*(split>0),HY+split*14+gone*30);g.rotate(s*split*.12);
+    g.scale(beat*(1-.18*split),beat*(1-.05*split));heartHalf(s,span(t,1.75,2),split>0);g.restore()}
+  const sp=span(t,1.15,2.1);
+  if(sp>0&&sp<1)for(let i=0;i<46;i++){const h=i/46;g.globalAlpha=1-sp;
+    dot(HX+Math.sin(i*9.7)*(5+sp*sp*45),HY-10+h*52+Math.cos(i*5.1)*5+sp*sp*30,i%6,i%3?23:16,.8)}
+  g.globalAlpha=1;
+}
+
+/* ---------- paper ---------- */
+const P={x:207,w:302,h:250};
+const paperCv=document.createElement('canvas');
+const lines=()=>[['Hey '+TO+',',32,'#2c2620',''],['in every lifetime,',68,'#2c2620',''],["I'd still choose you.",96,'#2c2620',''],
+  ['I love you.',130,'#96202f','bold '],['Yours, '+FROM,164,'#96202f','italic ']];
+const totalChars=()=>lines().reduce((n,l)=>n+l[0].length,0);
+function drawPaper(chars){
+  const k=3,c=paperCv.getContext('2d');paperCv.width=P.w*k;paperCv.height=P.h*k;c.scale(k,k);
+  c.fillStyle='#e6decd';c.fillRect(0,0,P.w,P.h);
+  for(let i=0;i<2600;i++){c.fillStyle=i%2?'rgba(255,255,255,.25)':'rgba(120,100,70,.09)';c.fillRect((i*97.3)%P.w,(i*57.7)%P.h,2,2)}
+  c.strokeStyle='#bfb5a1';c.lineWidth=1;c.strokeRect(6,6,P.w-12,P.h);c.strokeRect(10,10,P.w-20,P.h);
+  let left=chars;c.textBaseline='alphabetic';
+  for(const [s,y,col,style] of lines()){
+    c.font=style+'15.5px "IBM Plex Mono",ui-monospace,Menlo,"Courier New",monospace';c.fillStyle=col;
+    const w=Math.min(c.measureText(s).width,P.w-34),shown=s.slice(0,Math.max(0,left));
+    c.textAlign='left';if(left>0)c.fillText(shown,(P.w-w)/2,y,P.w-34);
+    if(left>0&&left<s.length)c.fillRect((P.w-w)/2+Math.min(c.measureText(shown).width,w)+2,y-13,1.5,16);
+    left-=s.length;
+  }
+}
+
+/* ---------- stem, leaves ---------- */
+const plant=[];
+const bez=(a,b,c,t)=>[(1-t)*(1-t)*a[0]+2*(1-t)*t*b[0]+t*t*c[0],(1-t)*(1-t)*a[1]+2*(1-t)*t*b[1]+t*t*c[1]];
+function stem(a,b,c,w,n,leaf){for(let i=0;i<=n;i++){const p=bez(a,b,c,i/n);let j=0;for(let d=-w/2;d<=w/2+.1;d+=3.6,j++)
+  plant.push({x:p[0]+d,y:p[1],ch:(i+j)%6,c:d<-w/2+2?15:(d>w/2-3?12:14),leaf})}}
+function leaflet(bx,by,ang,len,wid){
+  const ca=Math.cos(ang),sa=Math.sin(ang);let row=0;
+  for(let u=2;u<len;u+=4.3,row++){const f=u/len,half=wid*Math.pow(Math.sin(Math.PI*Math.pow(f,.8)),.75);
+    let col=0;for(let v=-half;v<=half;v+=3.8,col++){
+      let c=Math.abs(v)<2?15:(Math.abs(v)>half-3.8?14:(v<0?14:13));
+      if(Math.abs((u-Math.abs(v))%13)<2.5&&Math.abs(v)>3)c=12;
+      plant.push({x:bx+ca*u-sa*v,y:by+sa*u+ca*v,ch:(col+row*2)%6,c,leaf:true,o:[bx,by]});}}
+}
+stem([357,775],[336,560],[364,338],14,110);
+stem([346,506],[318,508],[288,522],4,18,true);stem([351,590],[380,593],[408,602],4,18,true);
+leaflet(290,520,2.93,76,28);leaflet(300,512,-1.95,54,22);leaflet(306,516,1.78,48,20);
+leaflet(405,600,.28,72,27);leaflet(398,596,-.98,52,21);leaflet(392,600,1.9,48,19);
+[[343,418,-1],[360,468,1],[336,590,-1],[364,640,1],[367,692,1]].forEach(([x,y,d])=>{for(let i=0;i<4;i++)plant.push({x:x+d*(5+i*3),y:y-i*1.6,ch:i,c:25})});
+
+/* ---------- rose head: bud -> cup -> open ---------- */
+const CX=362,CY=318;
+//            petals, half angle | radius and rim height: bud, cup, open | droop, twist
+const L=[[3,1.5, 8,50, 16,66, 13,34, 0],[3,1.35, 15,55, 28,72, 29,39, 0],[4,1.08, 22,57, 40,76, 49,43, 5],
+         [5,.82, 29,56, 50,76, 75,41, 14],[5,.78, 34,53, 59,74,108,33, 30],[5,.74, 38,47, 66,68,145,24, 56]];
+const petals=[];
+L.forEach((l,k)=>{for(let i=0;i<l[0];i++){
+  const p={k,l,phi:i/l[0]*TAU+k*1.21+rnd()*.2,hw:l[1],j:.92+rnd()*.16,dots:[]};
+  const nu=9+k,nv=9+k*2;
+  for(let b=0,n=12+k*5;b<n;b++)p.dots.push({u:.9,v:(b/(n-1)*2-1)*.97,ch:b%6,r:rnd()});
+  for(let a=0;a<nu;a++)for(let b=0;b<nv;b++){const u=.12+.88*a/(nu-1),v=b/(nv-1)*2-1;
+    if(a<nu-1)p.dots.push({u,v,ch:(b+a*2)%6,r:rnd()})}
+  for(let b=0,n=14+k*5;b<n;b++)p.dots.push({u:1,v:b/(n-1)*2-1,ch:b%6,r:rnd(),rim:true});
+  petals.push(p);
+}});
+//           inner radius, outer radius, height, droop
+const OPEN=[[0,24,20,0],[9,43,24,0],[20,66,22,2],[36,91,17,8],[54,122,9,34],[72,154,2,58]];
+let K={a:0,b:0};   // a: bud->cup, b: cup->open
+function petalPoint(p,u,v){
+  const l=p.l,{a,b}=K;
+  const R=lerp(lerp(l[2],l[4],a),l[6],b)*p.j, H=lerp(lerp(l[3],l[5],a),l[7],b)*p.j, base=lerp(-28,-6,b);
+  const open=b, s=Math.sin(u*Math.PI/2);
+  let r=6+(R-6)*lerp(Math.pow(s,.55),Math.pow(u,.9),open);
+  let h=base+(H-base)*lerp(Math.pow(u,1.25),Math.sin(u*Math.PI*.62)/.93,open);
+  h-=l[8]*open*Math.pow(Math.max(0,u-.5)/.5,2)*p.j;
+  const w=u<.7?1:1-Math.pow((u-.7)/.3,2)*lerp(.12,.62,open);
+  const ph=p.phi+v*p.hw*w+(1-a)*p.k*.35;
+  h+=(Math.cos(v*Math.PI*1.5)*3-v*v*9)*u*u;
+  const tip=Math.pow(u,6)*Math.pow(1-Math.abs(v),1.4)*open*(p.k>1?1:0); r+=tip*15; h-=tip*p.k*2.2;
+  r*=1-.07*v*v;
+  const cup=[CX+r*Math.cos(ph), CY-h+r*Math.sin(ph)*.38, r*Math.sin(ph)+h*.45];
+  if(b<=0)return cup;
+  const [ri,ro,lift,droop]=OPEN[p.k];
+  const point=Math.pow(Math.max(0,1-Math.abs(v)),1.3);
+  const fr=lerp(ri,ro*(1-(p.k>3?.27:p.k>1?.15:0)*(1-point)),u)*p.j;
+  const fa=p.phi+v*p.hw*(1-(p.k>3?.3:.1)*u)+Math.sin(p.k*7)*.1;
+  const fh=lift+7*u*u*(1-v*v*.5)-droop*Math.pow(u,2.6)*(.45+.55*point);
+  const flat=[CX+fr*Math.cos(fa), 314-fh+fr*Math.sin(fa)*.45, fr*Math.sin(fa)];
+  return [lerp(cup[0],flat[0],b),lerp(cup[1],flat[1],b),lerp(cup[2],flat[2],b)];
+}
+function petalColor(p,d){
+  if(d.rim)return K.b>.5?[7,8,9,10,11,11][p.k]:(d.r<.35?11:10);
+  let c=6+Math.pow(d.u,2)*2.6+d.r*.8-.4+K.b*(p.k-3)*.55;
+  if(Math.abs(d.v)>.85&&d.u>.4)c+=1.2;
+  if(K.b<.5)c+=d.u*.8;
+  return Math.max(6,Math.min(10,Math.round(c)));
+}
+function drawRose(alpha){
+  if(alpha<=0)return;
+  const list=petals.map(p=>({p,z:petalPoint(p,.7,0)[2]})).sort((x,y)=>K.b>.3?(y.p.k-x.p.k||x.z-y.z):x.z-y.z);
+  for(const {p} of list){
+    g.globalAlpha=alpha*lerp(.96,.93,K.b);g.fillStyle=['#150106','#1a0208','#20030b','#27040f','#2e0512','#350616'][p.k];g.beginPath();
+    const edge=[];for(let i=0;i<=8;i++)edge.push([i/8,-1]);for(let i=1;i<10;i++)edge.push([1,i/5-1]);for(let i=8;i>=0;i--)edge.push([i/8,1]);
+    edge.forEach(([u,v],i)=>{const q=petalPoint(p,u,v);i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])});g.fill();
+    g.globalAlpha=alpha;
+    for(const d of p.dots){if(K.b>.6&&!d.rim&&d.u<.42&&p.k>1)continue;const q=petalPoint(p,d.u,d.v);dot(q[0],q[1],d.ch,petalColor(p,d),d.rim?1.08:.9)}
+  }
+  g.globalAlpha=1;
+}
+
+/* ---------- glow swirl ---------- */
+const glow=document.createElement('canvas');glow.width=glow.height=64;
+{const a=glow.getContext('2d'),r=a.createRadialGradient(32,32,0,32,32,32);r.addColorStop(0,'rgba(255,70,120,.5)');r.addColorStop(1,'rgba(255,40,90,0)');a.fillStyle=r;a.fillRect(0,0,64,64)}
+let parts=[];
+function buildParticles(){
+  const src=env.map(d=>({x:d.x,y:d.y+99,c:d.c,ch:d.ch}));
+  for(const d of env)if(d.flap&&d.y%2<1)src.push({x:d.x,y:2*E.t-d.y+99,c:4,ch:d.ch});
+  for(let y=228;y<400;y+=4.9)for(let x=P.x+2;x<P.x+P.w;x+=4.1)src.push({x,y,c:rnd()<.25?22:21,ch:parts.length%6});
+  parts=src.map((a,i)=>{
+    const stray=rnd()<.22, onHead=rnd()<.25, t=rnd(), stemP=bez([357,775],[336,560],[364,338],t), ang=rnd()*TAU;
+    return {a,ch:i%6,th:rnd()*TAU,rad:stray?110+rnd()*80:62+rnd()*26,yy:stray?230+rnd()*440:265+rnd()*400+Math.sin(i)*20,d:rnd(),stray,
+      ex:onHead?CX+Math.cos(ang)*(30+rnd()*10):stemP[0]+(rnd()-.5)*26, ey:onHead?308+Math.sin(ang)*(30+rnd()*10):stemP[1]};
+  });
+}
+function drawSwirl(t){ // t = reference seconds
+  const squeeze=ease(span(t,7.05,7.65)), fade=1-ease(span(t,7.65,8.15));
+  if(fade<=0)return;
+  g.globalCompositeOperation='lighter';
+  parts.forEach((p,i)=>{
+    const go=ease(clamp((t-5.55-(p.a.y-228)/1300-p.d*.3)/.55));
+    const th=p.th+t*3.1, rad=p.rad*(1-.3*span(t,6.2,7.1));
+    let x=lerp(p.a.x,E.cx+Math.cos(th)*rad,go), y=lerp(p.a.y,p.yy+Math.sin(th)*14,go);
+    x=lerp(x,p.ex,squeeze);y=lerp(y,p.ey,squeeze);
+    const tint=t+p.d*.35;
+    const c=go<.45?p.a.c:(tint<6.5?(p.d<.6?16:17):tint<7?(p.d<.3?16:p.d<.7?17:18):(p.d<.12?16:p.d<.75?19:20));
+    g.globalAlpha=fade*(p.stray?lerp(1,.45,go):lerp(1,.55+.45*Math.abs(Math.sin(th)*.4+.6),go));
+    if(go<.45)g.globalCompositeOperation='source-over';else g.globalCompositeOperation='lighter';
+    dot(x,y,p.ch,c,.95);
+    if(i%14===0&&go>.6&&!p.stray){g.globalAlpha=.3*fade*span(go,.6,1);g.drawImage(glow,x-17,y-17,34,34)}
+  });
+  g.globalCompositeOperation='source-over';g.globalAlpha=1;
+}
+
+/* ---------- soft petals and dust ---------- */
+const sprite=document.createElement('canvas');sprite.width=sprite.height=64;
+{const a=sprite.getContext('2d');a.translate(32,32);a.filter='blur(2px)';const r=a.createRadialGradient(-6,-8,2,0,0,26);
+ r.addColorStop(0,'#b3213d');r.addColorStop(1,'#4a0614');a.fillStyle=r;a.beginPath();a.moveTo(0,22);a.bezierCurveTo(-26,6,-24,-22,-4,-18);a.bezierCurveTo(6,-26,26,-14,20,2);a.quadraticCurveTo(14,16,0,22);a.fill()}
+const fall=[];for(let i=0;i<34;i++)fall.push({x:rnd(),y:rnd(),v:9+rnd()*20,s:12+rnd()*19,p:rnd()*TAU,a:.3+rnd()*.6});
+const dust=[];for(let i=0;i<80;i++)dust.push({x:rnd(),y:rnd(),r:.6+rnd()*1.5,p:rnd()*TAU,c:rnd()<.5?'#b9b27c':'#b4ada3'});
+function background(T,a){
+  if(a<=0)return;
+  const x0=-ox/S,y0=-oy/S,ww=cv.width/S,hh=cv.height/S;
+  for(const d of dust){g.globalAlpha=a*(.2+.6*Math.abs(Math.sin(T*.9+d.p)));g.fillStyle=d.c;g.beginPath();g.arc(x0+d.x*ww+Math.sin(T*.3+d.p)*8,y0+((d.y*hh-T*3)%hh+hh)%hh,d.r,0,TAU);g.fill()}
+  for(const f of fall){const y=y0+((f.y*hh+T*f.v)%(hh+40))-20,x=x0+f.x*ww+Math.sin(T*.6+f.p)*14;
+    g.save();g.translate(x,y);g.rotate(f.p+T*.5);g.scale(1,.55+.45*Math.abs(Math.cos(f.p+T)));g.globalAlpha=a*f.a;g.drawImage(sprite,-f.s/2,-f.s/2,f.s,f.s);g.restore()}
+  g.globalAlpha=1;
+}
+const shed=[[-118,.0],[112,.7],[95,1.5],[-70,2.3],[130,3.6],[-130,4.4],[60,5.2],[-90,6.3]];
+function shedding(t){ // small dotted petals dropping off the bloom
+  shed.forEach(([dx,delay],i)=>{const q=((t-delay)%7)/6;if(t<delay||q>1)return;
+    const x=CX+dx+Math.sign(dx)*q*55+Math.sin(q*9+i)*16,y=355+q*q*330+q*60,rot=q*5+i;
+    g.globalAlpha=Math.min(1,q*14)*(1-ease(span(q,.7,1)));
+    for(let a=0;a<5;a++)for(let b=0;b<9;b++){const px=(b-4)*4,py=(a-2)*4*(1-(b-4)*(b-4)/22),f=Math.cos(rot*1.4);
+      dot(x+px*Math.cos(rot)-py*f*Math.sin(rot),y+px*Math.sin(rot)+py*f*Math.cos(rot),(a+b)%6,a===4?11:9+(b%2),.85)}
+  });g.globalAlpha=1;
+}
+
+/* ---------- timeline: same beats as the reference; HOLD gives time to read ---------- */
+const HOLD=2.6, TYPE0=3.0, TYPE1=5.0;
+let t0=null,lastChars=-1;
+const now=()=>window.__T!==undefined?window.__T:(t0===null?0:(performance.now()-t0)/1000);
+function drawEnvelope(t){
+  const flap=ease(span(t,2.05,2.6)),sc=Math.cos(flap*Math.PI),drop=99*ease(span(t,2.2,3.0));
+  g.save();g.translate(0,drop);
+  const tri=col=>{g.fillStyle=col;g.beginPath();g.moveTo(E.l,E.t);g.lineTo(E.r,E.t);g.lineTo(E.cx,E.t+(E.ay-E.t)*sc);g.fill()};
+  const flapDots=()=>{for(const d of env)if(d.flap)dot(d.x,E.t+(d.y-E.t)*sc,d.ch,sc<0?Math.min(5,d.c+2):d.c)};
+  g.fillStyle='#211c18';
+  if(flap>.5){tri('#1b1815');flapDots();
+    const out=ease(span(t,2.5,3.05));
+    if(out>0){g.save();g.beginPath();g.rect(0,0,716,E.t+4);g.clip();g.drawImage(paperCv,P.x,lerp(E.t+4,226-99,out),P.w,P.h);g.restore()}
+    g.fillStyle='#211c18';g.fillRect(E.l,E.t,E.r-E.l,E.b-E.t);
+    for(const d of env)dot(d.x,d.flap?d.y:d.y,d.ch,d.flap?Math.min(4,d.c+1):d.c);
+  }else{
+    g.fillRect(E.l,E.t,E.r-E.l,E.b-E.t);
+    for(const d of env)if(!d.flap)dot(d.x,d.y,d.ch,d.c);
+    tri('#2c2621');flapDots();
+  }
+  g.restore();
+}
+function frame(){
+  const T=now();
+  g.setTransform(1,0,0,1,0,0);g.fillStyle='#000';g.fillRect(0,0,cv.width,cv.height);
+  g.setTransform(S,0,0,S,ox,oy);
+  if(t0===null&&window.__T===undefined){background(performance.now()/1000,.7);return requestAnimationFrame(frame)}
+  const t=T<5.4?T:(T<5.4+HOLD?5.4:T-HOLD);   // reference-video time
+  const chars=Math.floor(span(T,TYPE0,TYPE1+1.2)*totalChars());
+  if(chars!==lastChars){drawPaper(chars);lastChars=chars}
+  background(T,ease(span(t,1.2,2.2)));
+
+  const title=1-ease(span(t,1.4,2));
+  if(title>0){g.globalAlpha=title*.75;g.fillStyle='#b4ada3';g.textAlign='center';
+    g.font='17px "IBM Plex Mono",ui-monospace,Menlo,monospace';g.fillText('a love letter for '+TO+'.',358,113,400);g.globalAlpha=1}
+
+  if(t<5.55){drawEnvelope(t);drawHeart(t)}
+  // stem rises, then leaves open
+  const grow=ease(span(t,5.9,6.9)),leaves=ease(span(t,6.7,7.5));
+  if(grow>0){const top=lerp(780,330,grow);
+    for(const d of plant){if(d.y<top)continue;
+      if(d.o){if(leaves>0)dot(d.o[0]+(d.x-d.o[0])*leaves,d.o[1]+(d.y-d.o[1])*leaves,d.ch,d.c,.95)}
+      else if(!d.leaf||leaves>.3)dot(d.x,d.y,d.ch,d.c,.95)}}
+  if(t>=5.55&&t<8.15)drawSwirl(t);
+  if(t>=7.5){K={a:ease(span(t,7.7,9))*.85+ease(span(t,9,10))*.15,b:ease(span(t,10,11.7))};drawRose(ease(span(t,7.5,8.1)))}
+  shedding(t-12);
+  if(window.__T===undefined){const end=t>14.5;again.style.display=end?'block':'none';edit.style.display=end&&!locked?'block':'none'}
+  requestAnimationFrame(frame);
+}
+const form=document.getElementById('start'),again=document.getElementById('again'),edit=document.getElementById('edit');
+const toI=document.getElementById('to'),fromI=document.getElementById('from');
+toI.value=TO;fromI.value=FROM;
+const locked=!!(TO&&FROM);
+if(locked){toI.readOnly=fromI.readOnly=true;form.querySelector('p').textContent='Sealed with love';form.querySelector('button').textContent='Click to seal and open'}
+function begin(){lastChars=-1;t0=performance.now();again.style.display=edit.style.display='none'}
+form.onsubmit=e=>{e.preventDefault();TO=toI.value.trim()||'love';FROM=fromI.value.trim()||'me';form.style.display='none';edit.style.display='none';buildParticles();begin()};
+again.onclick=begin;
+edit.onclick=()=>{t0=null;form.style.display='flex';edit.style.display=again.style.display='none'};
+window.__go=(a,b)=>{toI.value=a;fromI.value=b;form.requestSubmit()};
+frame();
+</script>
+</body>
+</html>
